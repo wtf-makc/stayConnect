@@ -107,6 +107,16 @@ class P2pClient {
     suspend fun release(base: String, req: ByteArray): ByteArray = call("POST", "$base/p2p/v1/release", req)
 
     companion object {
+        /** Cleartext policy for non-P2P clients such as a user-configured local OCR service. */
+        internal val cleartextGuard = Interceptor { chain ->
+            val url = chain.request().url
+            if (url.isHttps || allowsCleartextHost(url.host)) {
+                chain.proceed(chain.request())
+            } else {
+                throw IOException("Cleartext HTTP is only allowed for private or loopback addresses")
+            }
+        }
+
         private val yggOnlyGuard = Interceptor { chain ->
             if (!isYggUrl(chain.request().url.toString())) {
                 throw IOException("P2P connections must stay within Yggdrasil")
@@ -119,6 +129,32 @@ class P2pClient {
                 throw IOException("Local P2P connections are restricted to loopback")
             }
             chain.proceed(chain.request())
+        }
+
+        internal fun allowsCleartextHost(host: String): Boolean {
+            if (host.equals("localhost", ignoreCase = true)) return true
+            if (':' !in host) {
+                val octets = host.split('.')
+                if (octets.size != 4 || octets.any { it.isEmpty() || it.any { c -> !c.isDigit() } }) return false
+                val address = octets.map { it.toIntOrNull()?.takeIf { value -> value in 0..255 } ?: return false }
+                val first = address[0]
+                val second = address[1]
+                return first == 10 ||
+                    first == 172 && second in 16..31 ||
+                    first == 192 && second == 168 ||
+                    first == 169 && second == 254 ||
+                    first == 127
+            }
+
+            val bytes = runCatching { java.net.InetAddress.getByName(host).address }.getOrNull()
+                ?: return false
+            if (bytes.size != 16) return false
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            val uniqueLocal = first and 0xfe == 0xfc
+            val linkLocal = first == 0xfe && second and 0xc0 == 0x80
+            val loopback = bytes.take(15).all { it == 0.toByte() } && bytes[15] == 1.toByte()
+            return uniqueLocal || linkLocal || loopback
         }
 
         /** Remote P2P endpoints must use HTTP over a Yggdrasil IPv6 TCP connection. */
