@@ -80,6 +80,12 @@ Signed blocks are retained even while the ledger is unavailable; records stay pe
 until membership can be checked. The phone's 5 GB block cache evicts oldest public records first, preserving
 locally published and acquired records.
 
+Remote P2P, notary, and participant synchronization connections use TCP through the
+local `tcp_node` connect API and Yggdrasil IPv6 endpoints. Direct LAN and public-IP
+P2P endpoints are rejected; only the app's own loopback services may use a local
+connection. The Yggdrasil overlay port is forwarded by `tcp_node`, so router port
+forwarding is not required.
+
 The Android app supports a long-lived foreground storage node, but the node mode is optional.
 
 ### Nearby networks and coverage

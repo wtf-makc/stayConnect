@@ -84,7 +84,12 @@ object YggNode {
         lock.withLock {
             users++
             stopJob?.cancel()
-            if (process?.isAlive != true) start(context.applicationContext)
+            try {
+                if (process?.isAlive != true) start(context.applicationContext)
+            } catch (e: Exception) {
+                users = (users - 1).coerceAtLeast(0)
+                throw e
+            }
         }
         // Проверка локального connect API использует сокет: только не в главном потоке.
         return withContext(Dispatchers.IO) { awaitReady() }
@@ -128,14 +133,6 @@ object YggNode {
             val oldProcess = process
             if (oldProcess?.isAlive != true) return@withLock false
             stopLocked()
-            withContext(Dispatchers.IO) {
-                if (!oldProcess.waitFor(5, TimeUnit.SECONDS)) {
-                    oldProcess.destroyForcibly()
-                    if (!oldProcess.waitFor(5, TimeUnit.SECONDS)) {
-                        error("Timed out stopping the Yggdrasil process")
-                    }
-                }
-            }
             start(context.applicationContext)
             true
         }
@@ -172,6 +169,7 @@ object YggNode {
         val p = try {
             ProcessBuilder(cmd).directory(context.filesDir).redirectErrorStream(true).start()
         } catch (e: java.io.IOException) {
+            StorageServer.stop()
             _status.value = Status(error = e.message ?: "tcp_node failed to start")
             AppLog.e(TAG, "tcp_node failed to start: ${e.message}")
             throw e
@@ -313,16 +311,30 @@ object YggNode {
         }
     }.getOrDefault(false)
 
-    private fun stopLocked() {
-        if (process?.isAlive == true) AppLog.i(TAG, "stopping tcp_node")
-        process?.destroy()
+    private suspend fun stopLocked() {
+        val oldProcess = process
+        if (oldProcess?.isAlive == true) AppLog.i(TAG, "stopping tcp_node")
         process = null
-        StorageServer.stop()
-        _status.value = Status()
-        lastPeerSummary = null
-        lastQualitySummary = null
-        lastLoggedPeerRtt.clear()
-        readyLogged = false
+        try {
+            oldProcess?.destroy()
+            if (oldProcess != null) {
+                withContext(Dispatchers.IO) {
+                    if (!oldProcess.waitFor(5, TimeUnit.SECONDS)) {
+                        oldProcess.destroyForcibly()
+                        if (!oldProcess.waitFor(5, TimeUnit.SECONDS)) {
+                            error("Timed out stopping the Yggdrasil process")
+                        }
+                    }
+                }
+            }
+        } finally {
+            StorageServer.stop()
+            _status.value = Status()
+            lastPeerSummary = null
+            lastQualitySummary = null
+            lastLoggedPeerRtt.clear()
+            readyLogged = false
+        }
     }
 
     /** Список публичных пиров Yggdrasil; на Android нет curl, поэтому качаем сами раз в сутки. */

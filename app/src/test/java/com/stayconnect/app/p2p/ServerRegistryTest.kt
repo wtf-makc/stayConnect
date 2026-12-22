@@ -2,8 +2,10 @@ package com.stayconnect.app.p2p
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class ServerRegistryTest {
     @Test
@@ -11,7 +13,19 @@ class ServerRegistryTest {
         assertEquals("http://[200:1::1]:8080", ServerRegistry.normalizeUrl("200:1::1"))
         assertEquals("http://[200:1::1]:9000", ServerRegistry.normalizeUrl("[200:1::1]:9000"))
         assertEquals("http://[201:ab::2]:8080", ServerRegistry.normalizeUrl(" http://[201:ab::2]:8080/ "))
-        assertEquals("https://wifi.example.com", ServerRegistry.normalizeUrl("https://wifi.example.com/"))
+    }
+
+    @Test
+    fun rejectsServerAddressesOutsideYggdrasilOverlay() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ServerRegistry.normalizeUrl("https://wifi.example.com/")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ServerRegistry.normalizeUrl("192.168.1.20:8080")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ServerRegistry.normalizeUrl("http://[200:1::1]:8080/admin")
+        }
     }
 
     @Test
@@ -26,21 +40,27 @@ class ServerRegistryTest {
     }
 
     @Test
-    fun cleartextIsLimitedToYggdrasilAndPrivateAddresses() {
-        assertTrue(P2pClient.allowsCleartextHost("200:1::1"))
-        assertTrue(P2pClient.allowsCleartextHost("192.168.1.20"))
-        assertTrue(P2pClient.allowsCleartextHost("localhost"))
-        assertFalse(P2pClient.allowsCleartextHost("8.8.8.8"))
-        assertFalse(P2pClient.allowsCleartextHost("example.com"))
+    fun remoteP2pRequiresYggdrasilAndOnlyLocalNotaryCanUseLoopback() {
+        assertTrue(P2pClient.isYggUrl("http://[200:1::1]:8080"))
+        assertFalse(P2pClient.isYggUrl("https://[200:1::1]:8080"))
+        assertFalse(P2pClient.isYggUrl("http://192.168.1.20:8080"))
+        assertFalse(P2pClient.isYggUrl("http://server.example:8080"))
+
+        val client = P2pClient()
+        assertThrows(IOException::class.java) {
+            client.clientFor("http://192.168.1.20:8080")
+        }
+        client.clientFor("http://127.0.0.1:7700")
     }
 
     @Test
-    fun unifiedServerPoolIncludesDifferentNotaryKeys() {
+    fun unifiedServerPoolIncludesYggServersAndExcludesLegacyDirectEndpoints() {
         val servers = listOf(
-            ServerEntity("http://server-a", "key-a", ServerRegistry.SOURCE_MANUAL),
-            ServerEntity("http://server-b", "key-b", ServerRegistry.SOURCE_CLUSTER),
+            ServerEntity("http://[200:1::1]:8080", "key-a", ServerRegistry.SOURCE_MANUAL),
+            ServerEntity("http://[201:2::2]:8080", "key-b", ServerRegistry.SOURCE_CLUSTER),
+            ServerEntity("http://192.168.1.10:8080", "key-c", ServerRegistry.SOURCE_MANUAL),
         )
 
-        assertEquals(servers, ServerRegistry.unifiedServerCandidates(servers))
+        assertEquals(servers.take(2), ServerRegistry.unifiedServerCandidates(servers))
     }
 }

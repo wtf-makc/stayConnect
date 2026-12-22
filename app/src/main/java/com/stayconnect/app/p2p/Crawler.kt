@@ -166,8 +166,19 @@ class Crawler(
                 previousPage = pageKey
                 val candidates = page.filter { item ->
                     val known = dao.objectById(item.id.toHex())
-                    (known == null || known.version < item.version) &&
-                        item.cid.toHex() !in rejectedCids && item.cid.toHex() !in pendingCids
+                    val cid = item.cid.toHex()
+                    if (known != null && known.version >= item.version || cid in rejectedCids) {
+                        false
+                    } else if (cid in pendingCids) {
+                        val pending = dao.pendingBlock(cid)
+                        pending?.let { pendingBlockFromAlternate(it, item, base) }?.let {
+                            dao.upsertPendingBlock(it)
+                            AppLog.i("net", "retrying pending block $cid from ${endpointLabel(base)}")
+                        }
+                        false
+                    } else {
+                        true
+                    }
                 }
                 val reserved = reserveRecords(reservedRecords, candidates.size)
                 val wanted = candidates.take(reserved)
@@ -329,4 +340,13 @@ internal fun peerRetryDelayMs(failures: Int): Long {
     if (failures <= 0) return 0
     val multiplier = 1L shl (failures - 1).coerceIn(0, 7)
     return (30_000L * multiplier).coerceAtMost(6 * 60 * 60_000L)
+}
+
+internal fun pendingBlockFromAlternate(
+    pending: PendingBlockEntity,
+    item: IndexItem,
+    base: String,
+): PendingBlockEntity? {
+    if (pending.base == base || pending.id != item.id.toHex() || pending.version != item.version) return null
+    return pending.copy(base = base, lastAttemptAt = 0)
 }

@@ -754,7 +754,7 @@
     <string name="ygg_settings_saved">Settings saved; they will apply when the node starts.</string>
     <string name="ygg_settings_restart_failed">Settings saved, but the node did not become ready.</string>
     <string name="ygg_settings_error">Could not restart Yggdrasil: %1$s</string>
-    <string name="ygg_server_check_note">“Find servers” checks StayConnect HTTP services, not ICMP ping.</string>
+    <string name="ygg_server_check_note">“Find servers” checks StayConnect HTTP services over Yggdrasil TCP. Remote P2P servers must use a Yggdrasil IPv6 address and port; direct LAN and public-IP connections are not used.</string>
     <string name="device_attestation_required">This server still requires strict device attestation. Update/restart it with SC_ATTESTATION=off.</string>
     <string name="android_id_unavailable">Android could not provide a device ID, so device confirmation cannot continue.</string>
     <string name="server_connection_lost">Connection to the active server was lost.</string>

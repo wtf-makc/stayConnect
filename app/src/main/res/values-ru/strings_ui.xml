@@ -754,7 +754,7 @@
     <string name="ygg_settings_saved">Настройки сохранены и применятся при следующем запуске ноды.</string>
     <string name="ygg_settings_restart_failed">Настройки сохранены, но нода не смогла запуститься.</string>
     <string name="ygg_settings_error">Не удалось перезапустить Yggdrasil: %1$s</string>
-    <string name="ygg_server_check_note">«Найти серверы» проверяет HTTP-службы stayConnect, а не ICMP ping.</string>
+    <string name="ygg_server_check_note">«Найти серверы» проверяет HTTP-службы stayConnect через TCP в Yggdrasil. Удалённые P2P-серверы должны задаваться Yggdrasil IPv6-адресом и портом; прямые соединения по LAN или публичному IP не используются.</string>
     <string name="device_attestation_required">Этот сервер всё ещё требует строгую аттестацию. Обновите или перезапустите его с SC_ATTESTATION=off.</string>
     <string name="android_id_unavailable">Android не предоставил идентификатор устройства, поэтому подтверждение продолжить нельзя.</string>
     <string name="server_connection_lost">Связь с активным сервером потеряна.</string>

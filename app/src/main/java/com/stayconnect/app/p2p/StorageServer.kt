@@ -29,8 +29,12 @@ object StorageServer {
     @Synchronized
     fun start(context: Context) {
         if (server?.isClosed == false) return
-        val s = runCatching { ServerSocket(YggNode.STORE_PORT, 50, InetAddress.getByName("127.0.0.1")) }
-            .getOrElse { Log.w(TAG, "cannot listen", it); return }
+        val s = try {
+            ServerSocket(YggNode.STORE_PORT, 50, InetAddress.getByName("127.0.0.1"))
+        } catch (e: IOException) {
+            Log.w(TAG, "cannot listen", e)
+            throw IOException("Cannot start local P2P listener on 127.0.0.1:${YggNode.STORE_PORT}", e)
+        }
         server = s
         Thread({
             while (!s.isClosed) {

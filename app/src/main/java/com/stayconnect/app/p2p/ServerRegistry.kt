@@ -9,6 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.net.URI
 
 /** Сеть баллов: серверы с одним ключом нотариуса (кластер). */
 /**
@@ -50,7 +51,9 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
 
     /** Все рабочие серверы любых сетей — для обмена каталогом и узлами. */
     suspend fun p2pServers(): List<String> =
-        dao.servers().filter { it.enabled && (it.online || it.lastTry == 0L) }.map { it.url }
+        dao.servers().filter {
+            it.enabled && (it.online || it.lastTry == 0L) && P2pClient.isYggUrl(it.url)
+        }.map { it.url }
 
     /** Все ключи нотариусов, которым доверяем как хранитель (для проверки квитанций). */
     suspend fun knownNotaryKeys(): List<String> =
@@ -124,7 +127,7 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
         var probed = emptySet<String>()
         repeat(2) {
             val targets = dao.servers().filter { s ->
-                s.enabled && s.url !in probed &&
+                s.enabled && P2pClient.isYggUrl(s.url) && s.url !in probed &&
                     (force || s.lastTry == 0L || s.online || now - s.lastTry > DEAD_RETRY_MS)
             }
             if (targets.isEmpty()) return@repeat
@@ -152,18 +155,48 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
 
     companion object {
         fun unifiedServerCandidates(servers: List<ServerEntity>): List<ServerEntity> =
-            servers.filter { it.enabled }
+            servers.filter { it.enabled && P2pClient.isYggUrl(it.url) }
 
-        /** «200:1::1», «[200:1::1]:9000», «http://[…]:8080/» → http://[…]:порт без «/» в конце. */
+        /** Normalizes a remote server URL and rejects endpoints outside the Yggdrasil overlay. */
         fun normalizeUrl(url: String): String {
-        var u = url.trim().trimEnd('/')
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-            // «200:1::1» или «[200:1::1]:8080» → http://[…]:8080
-            val host = u.removePrefix("[").substringBefore("]")
-            val port = u.substringAfter("]:", "").ifBlank { "8080" }
-            u = if (host.contains(':')) "http://[$host]:$port" else "http://$u"
-        }
-        return u
+            val input = url.trim().trimEnd('/')
+            val candidate = if (input.startsWith("http://", ignoreCase = true) ||
+                input.startsWith("https://", ignoreCase = true)
+            ) {
+                input
+            } else {
+                val host: String
+                val port: String
+                if (input.startsWith("[")) {
+                    val end = input.indexOf(']')
+                    require(end > 1) { "Invalid Yggdrasil IPv6 address" }
+                    host = input.substring(1, end)
+                    val suffix = input.substring(end + 1)
+                    port = when {
+                        suffix.isEmpty() -> "8080"
+                        suffix.startsWith(":") -> suffix.substring(1)
+                        else -> throw IllegalArgumentException("Invalid server port")
+                    }
+                } else {
+                    host = input
+                    port = "8080"
+                }
+                "http://[$host]:$port"
+            }
+
+            val parsed = runCatching { URI(candidate) }.getOrElse {
+                throw IllegalArgumentException("Enter a Yggdrasil IPv6 address and TCP port", it)
+            }
+            require(
+                parsed.rawUserInfo == null &&
+                    (parsed.rawPath.isNullOrEmpty() || parsed.rawPath == "/") &&
+                    parsed.rawQuery == null &&
+                    parsed.rawFragment == null &&
+                    P2pClient.isYggUrl(candidate)
+            ) {
+                "P2P servers must use http://[Yggdrasil-IPv6]:port"
+            }
+            return candidate
         }
 
         private const val TAG = "ServerRegistry"
