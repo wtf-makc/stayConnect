@@ -825,4 +825,7 @@
     <string name="log_task_start">— start</string>
     <string name="log_task_done">— done</string>
     <string name="log_task_error">— error: %1$s</string>
+    <string name="admin_group_bootstrap_required">Only a bootstrap administrator of the notary can create the administrator group.</string>
+    <string name="admin_account_not_in_ledger">The registered administrator account is missing from the ledger. Refresh the ledger and try again.</string>
+    <string name="publish_storage_unavailable">The network was not published: no remote node confirmed storing the record. Check the network connection and try again.</string>
 </resources>

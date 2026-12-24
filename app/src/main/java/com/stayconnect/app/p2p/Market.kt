@@ -171,6 +171,42 @@ class Market(
             PrivatePayload(network.password, network.note, network.camera), memberBox,
         )
         blocks.put(rec.raw)
+        val peers = dao.peers().associateBy { it.signKey }
+        val candidateTargets = candidates.map { guardian ->
+            client.nodeUrl(
+                yggText(guardian.ygg),
+                peers[guardian.sign.toHex()]?.port ?: YggNode.STORE_PORT,
+            )
+        }
+        val targets = (
+            candidateTargets + registry().p2pServers() +
+                dao.alivePeers(System.currentTimeMillis() - 2 * 3600_000L)
+                    .map { client.nodeUrl(it.ygg, it.port) }
+            ).distinct()
+        val storedAt = coroutineScope {
+            targets.map { target ->
+                async {
+                    try {
+                        client.putBlock(target, rec.raw)
+                        true
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AppLog.w(
+                            "publish",
+                            "could not store record ${network.uuid} at ${endpointLabel(target)}: " +
+                                "${e.javaClass.simpleName}: ${e.message?.take(140)}",
+                        )
+                        false
+                    }
+                }
+            }.awaitAll().count { it }
+        }
+        AppLog.i(
+            "publish",
+            "record ${network.uuid}: block stored on $storedAt/${targets.size} remote nodes before ledger publish",
+        )
+        check(storedAt > 0) { str(R.string.publish_storage_unavailable) }
         notary.submit(TxType.PUBLISH, TxBody.publish(recordId, rec.cid, rec.version, price, notary.newNonce()))
         dao.upsertPublished(
             PublishedEntity(network.uuid, rec.cid.toHex(), rec.version, price, placed.joinToString(",") { it.sign.toHex() }, k,

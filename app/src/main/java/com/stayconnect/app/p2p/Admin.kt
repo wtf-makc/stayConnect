@@ -91,8 +91,13 @@ class DistService(
     private fun vaultFor(groupBox: ByteArray, epoch: Int, v: Vault) = Envelope.wrapShare(v.encode(), groupBox, DistTx.info("SCVLT1", epoch))
 
     suspend fun createGroup() {
+        val info = notary.cachedInfo() ?: notary.info()
+        check(info.admins.contains(me)) { str(R.string.admin_group_bootstrap_required) }
+        notary.register()
+        market().refreshLedger()
         val st = update()?.state ?: error(str(R.string.s_fb5eea53))
         check(!st.hasGroup) { str(R.string.s_cd2127dc) }
+        check(me in st.active && me in st.boxKeys) { str(R.string.admin_account_not_in_ledger) }
         val my = identity()
         // Состав: я и администраторы, назначенные прежним способом.
         val members = (listOf(me) + st.legacyAdmins.filter { it in st.active }).distinct()

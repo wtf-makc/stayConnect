@@ -825,4 +825,7 @@
     <string name="log_task_start">— начало</string>
     <string name="log_task_done">— готово</string>
     <string name="log_task_error">— ошибка: %1$s</string>
+    <string name="admin_group_bootstrap_required">Создать группу администраторов может только начальный администратор нотариуса.</string>
+    <string name="admin_account_not_in_ledger">Зарегистрированный аккаунт администратора не найден в журнале. Обновите журнал и попробуйте снова.</string>
+    <string name="publish_storage_unavailable">Сеть не опубликована: ни один удалённый узел не подтвердил сохранение записи. Проверьте подключение и повторите попытку.</string>
 </resources>
