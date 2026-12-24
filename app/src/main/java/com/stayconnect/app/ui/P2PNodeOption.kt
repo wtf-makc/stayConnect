@@ -9,13 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +41,7 @@ fun P2PNodeOption(
     val context = LocalContext.current
     val node by vm.nodeStatus.collectAsStateWithLifecycle()
     val alive by vm.alivePeers.collectAsStateWithLifecycle()
+    var peerAddress by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -96,6 +101,34 @@ fun P2PNodeOption(
             }
         }
         if (enabled || required) {
+            Text(
+                str(R.string.p2p_peer_connect_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = peerAddress,
+                    onValueChange = { peerAddress = it },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    label = { Text(str(R.string.p2p_peer_address)) },
+                    placeholder = { Text("http://[200:...]:7700") },
+                )
+                Button(
+                    enabled = peerAddress.isNotBlank(),
+                    onClick = {
+                        vm.connectPeer(peerAddress.trim())
+                        peerAddress = ""
+                    },
+                ) {
+                    Text(str(R.string.p2p_peer_connect))
+                }
+            }
             node.transit?.let {
                 Text(
                     str(if (it) R.string.node_transit_on else R.string.node_transit_off),

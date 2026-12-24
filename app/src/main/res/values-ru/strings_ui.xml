@@ -726,10 +726,15 @@
     <string name="p2p_node_title">Полная P2P-нода</string>
     <string name="p2p_node_description">Постоянно хранит и раздаёт данные сети. Расходует батарею и трафик; для синхронизации нужен доступный узел сети.</string>
     <string name="p2p_node_status">Yggdrasil: %1$s · пиров: %2$d · узлов stayConnect: %3$d</string>
-    <string name="p2p_node_server_address">Адрес сервера: %1$s</string>
+    <string name="p2p_node_server_address">Адрес узла: %1$s</string>
     <string name="p2p_node_share">Поделиться адресом сервера</string>
     <string name="p2p_node_share_title">Адрес узла stayConnect</string>
     <string name="p2p_node_share_message">Подключитесь к моему узлу stayConnect: %1$s\nОба устройства должны быть подключены к Yggdrasil.</string>
+    <string name="p2p_peer_connect_help">Чтобы соединиться напрямую, вставьте адрес узла, которым поделился второй телефон. На обоих телефонах должен быть включён постоянный узел P2P и соединение с Yggdrasil. Свой телефон в счётчик пиров не входит.</string>
+    <string name="p2p_peer_address">Адрес узла второго телефона</string>
+    <string name="p2p_peer_connect">Подключить</string>
+    <string name="p2p_peer_connecting">Подключение к узлу…</string>
+    <string name="p2p_peer_connected">Узел %1$s добавлен; доступно узлов: %2$d</string>
     <string name="public_key_title">Публичный ключ (hex)</string>
     <string name="public_key_copy">Копировать публичный ключ</string>
     <string name="public_key_copied">Публичный ключ скопирован</string>

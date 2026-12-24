@@ -135,6 +135,18 @@ class P2pTest {
         assertTrue(parsed.notary)
     }
 
+    @Test
+    fun peerEndpointMustMatchSignedYggAddressAndServicePort() {
+        val node = NodeRecord.build(identity(), yggBytes("202:1:2::3"), 7700, persistent = true)
+
+        assertTrue(peerEndpointMatches("http://[202:1:2::3]:7700", node))
+        assertTrue(peerEndpointMatches("http://[202:1:2:0:0:0:0:3]:7700", node))
+        assertFalse(peerEndpointMatches("http://[202:1:2::4]:7700", node))
+        assertFalse(peerEndpointMatches("http://[202:1:2::3]:8080", node))
+        assertFalse(peerEndpointMatches("http://192.168.1.2:7700", node))
+        assertFalse(peerEndpointMatches("http://[202:1:2::3]:7700/admin", node))
+    }
+
     /** Векторы для межплатформенной проверки P2P-форматов. */
     @Test
     fun writesP2pInteropVector() {

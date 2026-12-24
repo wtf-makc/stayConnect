@@ -1,5 +1,6 @@
 package com.stayconnect.app.p2p
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 internal fun parseYggPeerUris(text: String): List<String> {
@@ -25,4 +26,13 @@ internal fun parseYggPeerUris(text: String): List<String> {
         peers += value
     }
     return peers.toList()
+}
+
+internal fun peerEndpointMatches(endpoint: String, node: NodeRecord): Boolean {
+    val url = endpoint.toHttpUrlOrNull() ?: return false
+    if (!P2pClient.isYggUrl(endpoint) || url.encodedPath != "/" || url.query != null || url.port != node.port) {
+        return false
+    }
+    val endpointAddress = runCatching { yggBytes(url.host) }.getOrNull() ?: return false
+    return endpointAddress.contentEquals(node.ygg)
 }

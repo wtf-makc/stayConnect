@@ -534,6 +534,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         say(str(R.string.s_a3aa5f71, r))
     }
 
+    fun connectPeer(endpoint: String) = inBackground("connect-peer", str(R.string.p2p_peer_connecting)) {
+        val peer = Graph.crawler.addPeer(endpoint)
+        val result = Graph.crawler.crawl()
+        say(str(R.string.p2p_peer_connected, com.stayconnect.app.p2p.yggText(peer.ygg), result.reachable))
+    }
+
     fun registerDevice() = inBackground("register", str(R.string.s_0ad1cc13)) {
         Graph.notary.register()
         runCatching { Graph.market.refreshLedger() }

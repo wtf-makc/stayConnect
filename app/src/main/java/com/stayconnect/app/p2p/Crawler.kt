@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +54,24 @@ class Crawler(
                 old?.lastOk ?: 0, old?.lastTry ?: 0, old?.failures ?: 0, old?.indexSince ?: 0)
         )
         return old == null
+    }
+
+    suspend fun addPeer(endpoint: String): NodeRecord {
+        val base = ServerRegistry.normalizeUrl(endpoint)
+        val node = client.node(base)
+        if (!peerEndpointMatches(base, node)) {
+            throw IOException("The peer address or port does not match its signed node record")
+        }
+        if (node.sign.contentEquals(identity().signPub)) {
+            throw IOException("This address belongs to this device")
+        }
+
+        rememberPeer(node)
+        val key = node.sign.toHex()
+        dao.peer(key)?.let { peer ->
+            dao.upsertPeer(peer.copy(lastOk = System.currentTimeMillis(), lastTry = 0, failures = 0))
+        }
+        return node
     }
 
     suspend fun crawl(): Result = mutex.withLock {

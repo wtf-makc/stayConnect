@@ -726,10 +726,15 @@
     <string name="p2p_node_title">Full P2P node</string>
     <string name="p2p_node_description">Keep and serve network data in the background. Uses battery and data; sync needs a reachable network peer.</string>
     <string name="p2p_node_status">Yggdrasil: %1$s · peers: %2$d · StayConnect nodes: %3$d</string>
-    <string name="p2p_node_server_address">Server address: %1$s</string>
+    <string name="p2p_node_server_address">Node address: %1$s</string>
     <string name="p2p_node_share">Share server address</string>
     <string name="p2p_node_share_title">StayConnect node address</string>
     <string name="p2p_node_share_message">Connect to my stayConnect node: %1$s\nBoth devices must be connected to Yggdrasil.</string>
+    <string name="p2p_peer_connect_help">To connect directly, paste the other phone’s shared node address. Both phones must have the persistent P2P node enabled and be connected to Yggdrasil. Your own phone is not counted as a peer.</string>
+    <string name="p2p_peer_address">Other phone’s node address</string>
+    <string name="p2p_peer_connect">Connect</string>
+    <string name="p2p_peer_connecting">Connecting to peer…</string>
+    <string name="p2p_peer_connected">Connected to %1$s; reachable nodes: %2$d</string>
     <string name="public_key_title">Public key (hex)</string>
     <string name="public_key_copy">Copy public key</string>
     <string name="public_key_copied">Public key copied</string>
