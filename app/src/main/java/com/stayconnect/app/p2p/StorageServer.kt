@@ -179,7 +179,7 @@ object StorageServer {
             method == "POST" && path == "/n/v1/tx" -> {
                 val eng = Graph.notaryEngine ?: return Resp(503, "notary unavailable".toByteArray())
                 try {
-                    Resp(200, eng.submit(body))
+                    Resp(200, Graph.submitLocalNotary(body))
                 } catch (e: NotaryReject) {
                     Resp(e.code, e.message.orEmpty().toByteArray())
                 } catch (e: Exception) {

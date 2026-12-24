@@ -251,18 +251,15 @@ class NotaryClient(
         }
 
     suspend fun info(): NotaryInfo {
-        localEngine()?.let { eng ->
-            val raw = eng.info()
-            val info = parseInfo(raw)
-            if (settings.notaryKey == null) settings.notaryKey = info.key.toHex()
-            settings.notaryInfoHex = raw.toHex()
-            return info
-        }
-        val raw = anyServer { url ->
-            client.call("GET", "$url/n/v1/info")
-        }
+        val raw = localEngine()?.info() ?: anyServer { url -> client.call("GET", "$url/n/v1/info") }
         val info = parseInfo(raw)
-        if (settings.notaryKey == null) settings.notaryKey = info.key.toHex()
+        val actualKey = info.key.toHex()
+        val selectedKey = settings.notaryKey
+        if (selectedKey != null && selectedKey != actualKey) {
+            AppLog.e("notary", "selected ledger $selectedKey does not match server ledger $actualKey")
+            throw SecurityException("The selected notary server belongs to a different ledger; select a network notary again")
+        }
+        if (selectedKey == null) settings.notaryKey = actualKey
         settings.notaryInfoHex = raw.toHex()
         return info
     }
@@ -290,7 +287,7 @@ class NotaryClient(
         val req = txRequest(signer, type, body, attachment)
         localEngine()?.let {
             return try {
-                LedgerEntry.parse(it.submit(req), notaryKey())
+                LedgerEntry.parse(Graph.submitLocalNotary(req), it.notaryHex.hexToBytes())
             } catch (e: NotaryReject) {
                 throw P2pException(e.code, e.message ?: "rejected")
             }
@@ -299,13 +296,26 @@ class NotaryClient(
         return LedgerEntry.parse(raw, notaryKey())
     }
 
-    val registered: Boolean get() = settings.notaryKey != null && "${settings.notaryKey}|${identity().id}" in settings.registeredNotaries
+    private fun registrationMarker(key: String, me: Identity = identity()): String =
+        "$key|${me.id}|${deviceHash().toHex()}"
+
+    val registered: Boolean get() = settings.notaryKey?.let { key ->
+        runCatching { registrationMarker(key) in settings.registeredNotaries }.getOrDefault(false)
+    } ?: false
 
     /** Регистрация с автоматической привязкой к Android ID; аппаратная аттестация не требуется. */
     suspend fun register() {
-        if (registered) return
-        info()
+        val selected = settings.notaryKey
+        val info = cachedInfo()?.takeIf { it.key.toHex() == selected } ?: info()
         val me = identity()
+        val marker = registrationMarker(info.key.toHex(), me)
+        val deviceId = deviceHash().toHex()
+        if (marker in settings.registeredNotaries) {
+            val state = syncLedger(com.stayconnect.app.Graph.p2pDao)
+            val signer = me.signPub.toHex()
+            if (state.devices[signer] == deviceId && signer !in state.disabled) return
+            settings.registeredNotaries = settings.registeredNotaries - marker
+        }
         val nonce = BinReader(localEngine()?.challenge() ?: anyServer { client.call("POST", "$it/n/v1/challenge") }).bytes(64)
         try {
             submit(TxType.REGISTER, TxBody.register(me.boxPub, deviceHash(), 0, nonce), ByteArray(0))
@@ -313,9 +323,13 @@ class NotaryClient(
             if (e.code == 403 && e.message.orEmpty().startsWith("attestation:")) {
                 throw SecurityException(str(R.string.device_attestation_required))
             }
-            if (e.code != 409) throw e // 409 — уже зарегистрирован
+            if (e.code != 409) throw e
+            val state = syncLedger(com.stayconnect.app.Graph.p2pDao)
+            val signer = me.signPub.toHex()
+            if (state.devices[signer] != deviceId || signer in state.disabled) throw e
         }
-        settings.registeredNotaries = settings.registeredNotaries + "${settings.notaryKey}|${me.id}"
+        settings.registeredNotaries = settings.registeredNotaries
+            .minus("${info.key.toHex()}|${me.id}") + marker
     }
 
     private fun deviceHash(): ByteArray {

@@ -11,6 +11,8 @@ import com.stayconnect.app.data.Repository
 import com.stayconnect.app.p2p.BlockStore
 import com.stayconnect.app.p2p.Crawler
 import com.stayconnect.app.p2p.CrawlWorker
+import com.stayconnect.app.p2p.LedgerEntry
+import com.stayconnect.app.p2p.LedgerRow
 import com.stayconnect.app.p2p.Market
 import com.stayconnect.app.p2p.NodeService
 import com.stayconnect.app.p2p.NotaryClient
@@ -25,10 +27,12 @@ import com.stayconnect.app.photo.PhotoAnalyzer
 import com.stayconnect.app.sync.SyncEngine
 import com.stayconnect.app.sync.SyncWorker
 import com.stayconnect.app.wigle.WigleClient
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import java.io.File
 
@@ -75,6 +79,7 @@ object Graph {
     var notaryEngine: NotaryCore? = null
         private set
     private val notaryEngineMutex = Mutex()
+    private val notarySubmitMutex = Mutex()
     private val _selfHostedNotary = MutableStateFlow(false)
     val selfHostedNotary: StateFlow<Boolean> = _selfHostedNotary
 
@@ -97,6 +102,28 @@ object Graph {
         }
         settings.notaryKey = core.notaryHex
         settings.notaryInfoHex = core.info().toHex()
+    }
+
+    suspend fun submitLocalNotary(request: ByteArray): ByteArray = notarySubmitMutex.withLock {
+        val engine = notaryEngine ?: throw com.stayconnect.app.p2p.NotaryReject(503, "notary unavailable")
+        val raw = engine.submit(request)
+        withContext(NonCancellable) {
+            try {
+                val entry = LedgerEntry.parse(raw, engine.notaryHex.hexToBytes())
+                p2pDao.putLedger(listOf(LedgerRow(engine.notaryHex, entry.seq, raw)))
+                check(p2pDao.ledgerEntry(engine.notaryHex, entry.seq)?.raw?.contentEquals(raw) == true) {
+                    "Local notary entry was not persisted"
+                }
+                AppLog.d("notary", "local ledger entry persisted: seq=${entry.seq}, type=${entry.type}")
+                raw
+            } catch (e: Exception) {
+                AppLog.e("notary", "local ledger persistence failed; stopping notary engine: ${e.message}")
+                notaryEngine = null
+                YggNode.notary = false
+                engine.close()
+                throw IllegalStateException("Local notary transaction was accepted but could not be persisted", e)
+            }
+        }
     }
 
     /** Автоматически включить собственный журнал, если ни один внешний нотариус недоступен. */

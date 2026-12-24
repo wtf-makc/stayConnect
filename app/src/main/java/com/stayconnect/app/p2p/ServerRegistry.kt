@@ -41,9 +41,10 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
     /** Идентификатор общего ledger пула; отдельные серверы в сеть не переключают. */
     val activeNotary: String? get() = settings.notaryKey
 
-    /** Все серверы — один общий пул. Серверы не создают отдельные сети баллов. */
+    /** Серверы выбранного нотариуса; разные ключи нотариуса означают разные журналы. */
     suspend fun activeServers(): List<String> {
-        val urls = unifiedServerCandidates(dao.servers()).sortedWith(compareBy<ServerEntity> { !it.online }.thenBy { it.failures }.thenBy { if (it.rttMs > 0) it.rttMs else Int.MAX_VALUE })
+        val urls = unifiedServerCandidates(dao.servers(), activeNotary)
+            .sortedWith(compareBy<ServerEntity> { !it.online }.thenBy { it.failures }.thenBy { if (it.rttMs > 0) it.rttMs else Int.MAX_VALUE })
             .map { it.url }
         settings.serverUrl = urls.firstOrNull().orEmpty()
         return urls
@@ -89,19 +90,24 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
         val r = BinReader(raw)
         val key = r.fixed(32).toHex()
         AppLog.i("servers", "HTTP service reachable at ${endpointLabel(s.url)} (${rtt} ms, notary ${key.take(12)})")
+        if (s.notaryKey != null && s.notaryKey != key) {
+            AppLog.w(
+                "servers",
+                "notary key changed at ${endpointLabel(s.url)}: ${s.notaryKey.take(12)} -> ${key.take(12)}",
+            )
+        }
         repeat(6) { r.u32() }
         r.u8()
         val cluster = if (r.hasMore()) (0 until r.uv().toInt().coerceAtMost(32)).map { r.str(256) } else emptyList()
         val now = System.currentTimeMillis()
-        val unifiedKey = s.notaryKey ?: activeNotary ?: key
         val updated = s.copy(
-            notaryKey = unifiedKey, keyChanged = false,
+            notaryKey = key, keyChanged = s.notaryKey != null && s.notaryKey != key,
             lastOk = now, lastTry = now, failures = 0, rttMs = rtt,
         )
         dao.upsertServer(updated)
         for (u in cluster) {
             val n = runCatching { normalize(u) }.getOrNull() ?: continue
-            if (n.startsWith("http") && dao.server(n) == null) dao.insertServer(ServerEntity(n, unifiedKey, SOURCE_CLUSTER))
+            if (n.startsWith("http") && dao.server(n) == null) dao.insertServer(ServerEntity(n, key, SOURCE_CLUSTER))
         }
         return updated
     }
@@ -154,8 +160,11 @@ class ServerRegistry(private val dao: P2pDao, private val client: P2pClient, pri
     }
 
     companion object {
-        fun unifiedServerCandidates(servers: List<ServerEntity>): List<ServerEntity> =
-            servers.filter { it.enabled && P2pClient.isYggUrl(it.url) }
+        fun unifiedServerCandidates(servers: List<ServerEntity>, notaryKey: String? = null): List<ServerEntity> =
+            servers.filter {
+                it.enabled && P2pClient.isYggUrl(it.url) &&
+                    (notaryKey == null || it.notaryKey == notaryKey)
+            }
 
         /** Normalizes a remote server URL and rejects endpoints outside the Yggdrasil overlay. */
         fun normalizeUrl(url: String): String {

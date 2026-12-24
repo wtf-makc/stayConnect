@@ -54,13 +54,14 @@ class ServerRegistryTest {
     }
 
     @Test
-    fun unifiedServerPoolIncludesYggServersAndExcludesLegacyDirectEndpoints() {
+    fun notaryPoolIncludesOnlyYggServersForTheSelectedLedger() {
         val servers = listOf(
             ServerEntity("http://[200:1::1]:8080", "key-a", ServerRegistry.SOURCE_MANUAL),
             ServerEntity("http://[201:2::2]:8080", "key-b", ServerRegistry.SOURCE_CLUSTER),
             ServerEntity("http://192.168.1.10:8080", "key-c", ServerRegistry.SOURCE_MANUAL),
         )
 
+        assertEquals(listOf(servers[0]), ServerRegistry.unifiedServerCandidates(servers, "key-a"))
         assertEquals(servers.take(2), ServerRegistry.unifiedServerCandidates(servers))
     }
 }
