@@ -220,6 +220,11 @@ object YggNode {
                     AppLog.i(TAG, "overlay address ready: $address")
                 }
             }
+            if (line == "connect API: invalid dynamic connect request") {
+                AppLog.d(TAG, "connect API rejected the non-Ygg health-check destination as expected")
+            } else if (line.startsWith("connect API:")) {
+                AppLog.i(TAG, line)
+            }
             // Режим узла: транзит выключен — узел только подключается и отдаёт своё.
             if (line.startsWith("transit:")) {
                 val on = line.substringAfter(':').trim().startsWith("on")
@@ -274,42 +279,55 @@ object YggNode {
         }
     }
 
-    /** Готов, когда известен адрес и локальный connect API достигает собственного storage-порта. */
+    /** Готов, когда известен overlay-адрес и отвечает локальный connect API. */
     private suspend fun awaitReady(): Boolean {
         val ready = withTimeoutOrNull(30_000) {
             while (true) {
                 if (process?.isAlive != true) return@withTimeoutOrNull false
-                if (address != null && connectApiOpen()) return@withTimeoutOrNull true
+                if (address != null && connectApiFailure() == null) return@withTimeoutOrNull true
                 delay(300)
             }
             @Suppress("UNREACHABLE_CODE") false
         } ?: false
         if (ready && !readyLogged) {
             readyLogged = true
-            AppLog.i(TAG, "local connect API ready; peers currently=${status.value.peersUp}")
+            AppLog.i(
+                TAG,
+                "local connect API ready; StorageServer=127.0.0.1:$STORE_PORT; peers currently=${status.value.peersUp}",
+            )
         } else if (!ready && System.currentTimeMillis() - lastReadinessFailureLog >= 30_000) {
             lastReadinessFailureLog = System.currentTimeMillis()
+            val apiFailure = if (address == null) "Ygg address is not ready" else connectApiFailure() ?: "unexpected probe response"
             AppLog.w(
                 TAG,
-                "node readiness timed out: running=${status.value.running}, address=${status.value.address}, connectAPI=${connectApiOpen()}",
+                "node readiness timed out: running=${status.value.running}, address=${status.value.address}, connectAPI=$apiFailure",
             )
         }
         return ready
     }
 
-    private fun connectApiOpen(): Boolean = runCatching {
+    /**
+     * Verify the local API protocol without dialing this device's own overlay address. The latter
+     * depends on Ygg route-to-self behavior and is not a valid test of whether the API is ready.
+     */
+    private fun connectApiFailure(): String? = try {
         Socket().use { socket ->
             socket.soTimeout = 1_500
             socket.connect(InetSocketAddress("127.0.0.1", CONNECT_API_PORT), 300)
-            val destination = InetAddress.getByName(address ?: return@use false).address
-            if (destination.size != 16) return@use false
             val output = socket.getOutputStream()
-            output.write(byteArrayOf(0x59, 0x47, 0x43, 0x31) + destination +
+            val loopback = InetAddress.getByName("::1").address
+            output.write(byteArrayOf(0x59, 0x47, 0x43, 0x31) + loopback +
                 byteArrayOf((STORE_PORT shr 8).toByte(), STORE_PORT.toByte()))
             output.flush()
-            socket.getInputStream().read() == 0
+            when (val response = socket.getInputStream().read()) {
+                1 -> null
+                -1 -> "connect API closed without a protocol response"
+                else -> "unexpected connect API response: $response"
+            }
         }
-    }.getOrDefault(false)
+    } catch (e: java.io.IOException) {
+        "${e.javaClass.simpleName}: ${e.message}"
+    }
 
     private suspend fun stopLocked() {
         val oldProcess = process

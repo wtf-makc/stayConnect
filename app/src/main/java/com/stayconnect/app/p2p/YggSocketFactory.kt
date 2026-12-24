@@ -1,5 +1,7 @@
 package com.stayconnect.app.p2p
 
+import com.stayconnect.app.AppLog
+
 import java.io.IOException
 import java.net.ConnectException
 import java.net.Inet6Address
@@ -68,15 +70,24 @@ private class YggSocket(private val apiAddress: InetSocketAddress) : Socket() {
                 target.port.toByte(),
             ))
             output.flush()
-            when (tunnel.getInputStream().read()) {
-                0 -> tunnel.soTimeout = configuredSoTimeout
+            when (val response = tunnel.getInputStream().read()) {
+                0 -> {
+                    tunnel.soTimeout = configuredSoTimeout
+                    AppLog.d("ygg-tcp", "outbound TCP tunnel ready to [${target.hostString}]:${target.port}")
+                }
                 -1 -> throw ConnectException("Ygg connect API closed before responding")
-                else -> throw ConnectException("Ygg node could not connect to [$target.hostString]:${target.port}")
+                else -> throw ConnectException(
+                    "Ygg node rejected [${target.hostString}]:${target.port} (connect API response $response)",
+                )
             }
         } catch (e: IOException) {
             runCatching { tunnel.close() }
+            AppLog.w(
+                "ygg-tcp",
+                "outbound TCP tunnel to [${target.hostString}]:${target.port} failed: ${e.javaClass.simpleName}: ${e.message}",
+            )
             if (e is SocketTimeoutException) {
-                throw ConnectException("Timed out connecting to Ygg destination [$target.hostString]:${target.port}")
+                throw ConnectException("Timed out connecting to Ygg destination [${target.hostString}]:${target.port}")
             }
             throw e
         }

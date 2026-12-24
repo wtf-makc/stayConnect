@@ -1,9 +1,10 @@
 package com.stayconnect.app.p2p
 
+import com.stayconnect.app.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -52,13 +53,8 @@ class P2pClient {
 
     suspend fun callSlow(method: String, url: String, body: ByteArray): ByteArray = withContext(Dispatchers.IO) {
         if (!isYggUrl(url)) throw IOException("Long-running P2P requests require a Yggdrasil IPv6 address")
-        val req = Request.Builder().url(url).method(method, body.toRequestBody(octet)).build()
         YggNode.use(com.stayconnect.app.Graph.app) {
-            slowYgg.newCall(req).execute().use { r ->
-                val bytes = r.body?.bytes() ?: ByteArray(0)
-                if (!r.isSuccessful) throw P2pException(r.code, String(bytes).trim().ifBlank { "HTTP ${r.code}" }.take(200))
-                bytes
-            }
+            execute(slowYgg, method, url, body)
         }
     }
 
@@ -66,18 +62,46 @@ class P2pClient {
         val client = clientFor(url)
         val exec: suspend () -> ByteArray = {
             withContext(Dispatchers.IO) {
-                // OkHttp требует тело у POST/PUT, даже пустое.
-                val payload = body ?: if (method == "POST" || method == "PUT") ByteArray(0) else null
-                val req = Request.Builder().url(url).method(method, payload?.toRequestBody(octet)).build()
-                client.newCall(req).execute().use { r ->
-                    val bytes = r.body?.bytes() ?: ByteArray(0)
-                    if (!r.isSuccessful) throw P2pException(r.code, String(bytes).trim().ifBlank { "HTTP ${r.code}" }.take(200))
-                    bytes
-                }
+                execute(client, method, url, body)
             }
         }
         // Локальный loopback нужен только для собственного сервера; удалённые узлы идут через tcp_node.
         return if (isYggUrl(url)) YggNode.use(com.stayconnect.app.Graph.app) { exec() } else exec()
+    }
+
+    private fun execute(client: OkHttpClient, method: String, url: String, body: ByteArray?): ByteArray {
+        val requestUrl = url.toHttpUrlOrNull() ?: throw IOException("Invalid P2P URL")
+        val endpoint = endpointLabel(url)
+        val path = requestUrl.encodedPath
+        val started = System.currentTimeMillis()
+        return try {
+            // OkHttp requires a body for POST/PUT, even when it is empty.
+            val payload = body ?: if (method == "POST" || method == "PUT") ByteArray(0) else null
+            val req = Request.Builder().url(url).method(method, payload?.toRequestBody(octet)).build()
+            client.newCall(req).execute().use { response ->
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                val elapsed = System.currentTimeMillis() - started
+                if (!response.isSuccessful) {
+                    AppLog.w("p2p-http", "$method $endpoint$path -> HTTP ${response.code}, ${bytes.size} bytes, ${elapsed}ms")
+                    throw P2pException(
+                        response.code,
+                        String(bytes).trim().ifBlank { "HTTP ${response.code}" }.take(200),
+                    )
+                }
+                AppLog.d("p2p-http", "$method $endpoint$path -> HTTP ${response.code}, ${bytes.size} bytes, ${elapsed}ms")
+                bytes
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: P2pException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w(
+                "p2p-http",
+                "$method $endpoint$path failed after ${System.currentTimeMillis() - started}ms: ${e.javaClass.simpleName}: ${e.message?.take(160)}",
+            )
+            throw e
+        }
     }
 
     fun nodeUrl(ygg: String, port: Int) = "http://[$ygg]:$port"

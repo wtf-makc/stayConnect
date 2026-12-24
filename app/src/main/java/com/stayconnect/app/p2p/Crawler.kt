@@ -46,23 +46,34 @@ class Crawler(
 
     suspend fun rememberPeer(n: NodeRecord): Boolean {
         val key = n.sign.toHex()
-        if (key == identity().signPub.toHex()) return false
+        if (key == identity().signPub.toHex()) {
+            AppLog.d("net", "ignoring own node record ${yggText(n.ygg)}:${n.port}")
+            return false
+        }
         val old = dao.peer(key)
         if (old != null && old.ts >= n.ts) return false
         dao.upsertPeer(
             PeerEntity(key, n.box.toHex(), yggText(n.ygg), n.port, n.persistent, n.ts, n.raw,
                 old?.lastOk ?: 0, old?.lastTry ?: 0, old?.failures ?: 0, old?.indexSince ?: 0)
         )
+        AppLog.i(
+            "net",
+            "${if (old == null) "learned" else "updated"} peer ${yggText(n.ygg)}:${n.port} " +
+                "(persistent=${n.persistent}, notary=${n.notary}, signer=${key.take(12)})",
+        )
         return old == null
     }
 
     suspend fun addPeer(endpoint: String): NodeRecord {
         val base = ServerRegistry.normalizeUrl(endpoint)
+        AppLog.i("net", "direct peer introduction requested: ${endpointLabel(base)}")
         val node = client.node(base)
         if (!peerEndpointMatches(base, node)) {
+            AppLog.w("net", "peer at ${endpointLabel(base)} returned a signed record for a different address or port")
             throw IOException("The peer address or port does not match its signed node record")
         }
         if (node.sign.contentEquals(identity().signPub)) {
+            AppLog.w("net", "direct peer introduction points back to this device: ${endpointLabel(base)}")
             throw IOException("This address belongs to this device")
         }
 
@@ -71,6 +82,7 @@ class Crawler(
         dao.peer(key)?.let { peer ->
             dao.upsertPeer(peer.copy(lastOk = System.currentTimeMillis(), lastTry = 0, failures = 0))
         }
+        AppLog.i("net", "verified direct peer ${endpointLabel(base)} signer=${key.take(12)}")
         return node
     }
 
@@ -103,7 +115,11 @@ class Crawler(
         runCatching { market().refreshLedger() }.onFailure { Log.w(TAG, "ledger", it) }
         retryPendingBlocks(newRecords, reservedRecords, blockGate, rejectedCids, pendingCids)
         val servers = registry().p2pServers()
-        val server = servers.firstOrNull()
+        AppLog.i(
+            "net",
+            "P2P crawl starting: Ygg=${YggNode.address}, server endpoints=${servers.size}, " +
+                "known phone peers=${dao.peers().size}, persistent=${YggNode.persistent}",
+        )
         for (s in servers) {
             if (visit(s, null, me, newRecords, reservedRecords, blockGate, rejectedCids, pendingCids)) reachable.incrementAndGet()
         }
@@ -168,7 +184,21 @@ class Crawler(
     ): Boolean {
         val now = System.currentTimeMillis()
         return try {
-            client.peers(base).forEach { raw -> runCatching { rememberPeer(NodeRecord.parse(raw)) } }
+            val peerRecords = client.peers(base)
+            var learned = 0
+            peerRecords.forEach { raw ->
+                try {
+                    if (rememberPeer(NodeRecord.parse(raw))) learned++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.w(
+                        "net",
+                        "invalid peer record from ${endpointLabel(base)}: ${e.javaClass.simpleName}: ${e.message?.take(120)}",
+                    )
+                }
+            }
+            AppLog.d("net", "peer list from ${endpointLabel(base)}: ${peerRecords.size} records, $learned new")
             val since = peer?.indexSince ?: settings.serverIndexSince
             val pullComplete = AtomicBoolean(true)
             var offset = 0
@@ -245,7 +275,17 @@ class Crawler(
                 if (page.size < INDEX_PAGE_SIZE || wanted.size < candidates.size) break
                 offset += page.size
             }
-            runCatching { client.announce(base, me) }
+            try {
+                client.announce(base, me)
+                AppLog.d("net", "announced this node to ${endpointLabel(base)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w(
+                    "net",
+                    "could not announce this node to ${endpointLabel(base)}: ${e.javaClass.simpleName}: ${e.message?.take(140)}",
+                )
+            }
             if (peer != null) {
                 val old = dao.peer(peer.signKey) ?: peer
                 dao.upsertPeer(

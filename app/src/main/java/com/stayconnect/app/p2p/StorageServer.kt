@@ -2,6 +2,7 @@ package com.stayconnect.app.p2p
 
 import android.content.Context
 import android.util.Log
+import com.stayconnect.app.AppLog
 import com.stayconnect.app.Graph
 import kotlinx.coroutines.runBlocking
 import java.io.BufferedInputStream
@@ -37,6 +38,7 @@ object StorageServer {
             throw IOException("Cannot start local P2P listener on 127.0.0.1:${YggNode.STORE_PORT}", e)
         }
         server = s
+        AppLog.i(TAG, "P2P HTTP listener ready at 127.0.0.1:${YggNode.STORE_PORT}; tcp_node forwards the Ygg port")
         Thread({
             while (!s.isClosed) {
                 val c = runCatching { s.accept() }.getOrNull() ?: break
@@ -47,17 +49,23 @@ object StorageServer {
 
     @Synchronized
     fun stop() {
+        if (server?.isClosed == false) {
+            AppLog.i(TAG, "stopping P2P HTTP listener")
+        }
         runCatching { server?.close() }
         server = null
     }
 
     private fun serve(socket: Socket) = socket.use { s ->
+        val started = System.currentTimeMillis()
+        var requestLabel = "invalid request"
         s.soTimeout = 15_000
         val input = BufferedInputStream(s.getInputStream())
         val resp = try {
             val requestLine = readLine(input) ?: return
             val parts = requestLine.split(' ')
             if (parts.size < 2) return
+            requestLabel = "${parts[0]} ${parts[1].substringBefore('?')}"
             var length = 0
             while (true) {
                 val h = readLine(input) ?: return
@@ -77,8 +85,10 @@ object StorageServer {
             }
         } catch (e: Exception) {
             Log.w(TAG, "request failed", e)
+            AppLog.w(TAG, "$requestLabel failed: ${e.javaClass.simpleName}: ${e.message?.take(160)}")
             Resp(400, (e.message ?: "error").toByteArray())
         }
+        AppLog.d(TAG, "$requestLabel -> HTTP ${resp.code}, ${resp.body.size} bytes, ${System.currentTimeMillis() - started}ms")
         val out = s.getOutputStream()
         out.write(
             ("HTTP/1.1 ${resp.code} X\r\nContent-Type: application/octet-stream\r\n" +

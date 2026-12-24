@@ -35,20 +35,28 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
-/**
- * Каждые 15 минут: поднять узел, обойти сеть, обновить журнал, разнести свои записи.
- * Тяжёлая задача: работает в фоне, только при заряженном телефоне и с сетью,
- * в экономном режиме на низком заряде пропускается.
- */
+/** Opportunistic background crawl; persistent phones are synchronized by NodeService. */
 class CrawlWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (Graph.settings.nodePersistent || Graph.settings.notaryEnabled || Graph.settings.selfHostedNotary) {
+            AppLog.d("net", "scheduled crawl skipped; persistent NodeService handles phone-node synchronization")
+            return Result.success()
+        }
         if (com.stayconnect.app.Battery.shouldSkipHeavy(applicationContext)) {
             AppLog.d("net", "обход сети пропущен: экономичный режим, низкий заряд")
             return Result.success()
         }
         return runCatching { Graph.crawler.crawl() }.fold(
-            onSuccess = { Result.success() },
+            onSuccess = {
+                AppLog.i(
+                    "net",
+                    "scheduled crawl complete: visited=${it.visited}, reachable=${it.reachable}, " +
+                        "newRecords=${it.newRecords}, tookMs=${it.tookMs}",
+                )
+                Result.success()
+            },
             onFailure = {
+                AppLog.e("net", "scheduled crawl failed: ${it.javaClass.simpleName}: ${it.message}")
                 Graph.settings.lastCrawlSummary = str(R.string.s_2b9e32fe, it.message)
                 if (runAttemptCount < 2) Result.retry() else Result.failure()
             },
@@ -103,11 +111,24 @@ class NodeService : Service() {
                     .onFailure { Log.e("NodeService", "node startup failed", it) }
                     .getOrDefault(false)
                 if (ready) {
+                    AppLog.i("NodeService", "phone node ready at ${YggNode.address}; starting network crawl")
                     runCatching { Graph.crawler.crawl() }
-                        .onFailure { Log.e("NodeService", "initial node sync failed", it) }
-                    break
+                        .onSuccess { result ->
+                            AppLog.i(
+                                "NodeService",
+                                "phone-node crawl complete: visited=${result.visited}, reachable=${result.reachable}, " +
+                                    "newRecords=${result.newRecords}, tookMs=${result.tookMs}",
+                            )
+                        }
+                        .onFailure {
+                            Log.e("NodeService", "phone-node crawl failed", it)
+                            AppLog.e("NodeService", "phone-node crawl failed: ${it.javaClass.simpleName}: ${it.message}")
+                        }
+                    delay(PERSISTENT_CRAWL_INTERVAL_MS)
+                } else {
+                    AppLog.w("NodeService", "phone node is not ready yet; retrying in 30 seconds")
+                    delay(30_000)
                 }
-                delay(30_000)
             }
         }
         scope.launch {
@@ -150,6 +171,7 @@ class NodeService : Service() {
     companion object {
         private const val CHANNEL = "node"
         private const val ID = 77
+        private const val PERSISTENT_CRAWL_INTERVAL_MS = 15 * 60_000L
 
         fun setEnabled(context: Context, on: Boolean) {
             Graph.settings.nodePersistent = on
