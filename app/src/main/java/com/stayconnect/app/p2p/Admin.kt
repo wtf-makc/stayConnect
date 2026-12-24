@@ -270,13 +270,16 @@ class DistService(
 
     /** Отправить объект нескольким узлам сразу; остальные получат его при обходе сети. */
     suspend fun pushToNodes(raw: ByteArray) = coroutineScope {
-        val targets = registry.p2pServers() + dao.alivePeers(System.currentTimeMillis() - 2 * 3600_000L).shuffled().take(4)
-            .map { client.nodeUrl(it.ygg, it.port) }
-        // Узлы получают блок одновременно: по очереди раздача десятку узлов тянулась на минуты.
+        val targets = (
+            registry.p2pServers() +
+                dao.alivePeers(System.currentTimeMillis() - 2 * 3600_000L).shuffled().take(4)
+                    .map { client.nodeUrl(it.ygg, it.port) }
+            ).distinct().take(MAX_PUSH_TARGETS)
         targets.map { t -> async { runCatching { client.putBlock(t, raw) } } }.awaitAll()
     }
 
     companion object {
         private const val TAG = "Dist"
+        private const val MAX_PUSH_TARGETS = 8
     }
 }

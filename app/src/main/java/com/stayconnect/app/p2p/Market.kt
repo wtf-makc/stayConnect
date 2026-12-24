@@ -18,9 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -182,7 +180,7 @@ class Market(
             candidateTargets + registry().p2pServers() +
                 dao.alivePeers(System.currentTimeMillis() - 2 * 3600_000L)
                     .map { client.nodeUrl(it.ygg, it.port) }
-            ).distinct()
+            ).distinct().take(MAX_BLOCK_REPLICATION_TARGETS)
         val storedAt = coroutineScope {
             targets.map { target ->
                 async {
@@ -228,14 +226,13 @@ class Market(
         val targets = buildList {
             addAll(registry().p2pServers())
             dao.alivePeers(System.currentTimeMillis() - 2 * 3600_000L).shuffled().take(6).forEach { add(client.nodeUrl(it.ygg, it.port)) }
-        }
-        // Блоки и узлы — одновременно, но с ограничением: раздача по очереди тянулась на минуты.
-        val gate = Semaphore(6)
+        }.distinct().take(MAX_REPLICATION_TARGETS)
+        // The shared P2pClient limiter keeps replication from flooding the Ygg link.
         coroutineScope {
             targets.map { base ->
                 async {
                     mine.map { raw ->
-                        async { gate.withPermit { runCatching { client.putBlock(base, raw) } } }
+                        async { runCatching { client.putBlock(base, raw) } }
                     }.awaitAll()
                 }
             }.awaitAll()
@@ -313,6 +310,8 @@ class Market(
 
     companion object {
         private const val MAX_GUARDIANS = 5
+        private const val MAX_BLOCK_REPLICATION_TARGETS = 8
+        private const val MAX_REPLICATION_TARGETS = 12
 
         /** Ключ счётчика хода работы. */
         const val KEY = "publish"

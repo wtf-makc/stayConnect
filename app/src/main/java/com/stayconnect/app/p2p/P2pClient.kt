@@ -2,6 +2,8 @@ package com.stayconnect.app.p2p
 
 import com.stayconnect.app.AppLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -26,6 +28,7 @@ data class IndexItem(val id: ByteArray, val cid: ByteArray, val version: Long)
 
 /** HTTP поверх Yggdrasil: Ygg-адрес и порт соединения передаются узлу при каждом запросе. */
 class P2pClient {
+    private val bulkTransferGate = Semaphore(MAX_CONCURRENT_BULK_TRANSFERS)
     private val local = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .addNetworkInterceptor(localLoopbackGuard)
@@ -51,10 +54,14 @@ class P2pClient {
     /** Долгий запрос (распознавание фото на другом узле): до 2 минут на ответ. */
     private val slowYgg by lazy { viaYgg.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build() }
 
-    suspend fun callSlow(method: String, url: String, body: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun callSlow(method: String, url: String, body: ByteArray): ByteArray {
         if (!isYggUrl(url)) throw IOException("Long-running P2P requests require a Yggdrasil IPv6 address")
-        YggNode.use(com.stayconnect.app.Graph.app) {
-            execute(slowYgg, method, url, body)
+        return withBulkTransfer("slow request to ${endpointLabel(url)}") {
+            withContext(Dispatchers.IO) {
+                YggNode.use(com.stayconnect.app.Graph.app) {
+                    execute(slowYgg, method, url, body)
+                }
+            }
         }
     }
 
@@ -125,12 +132,36 @@ class P2pClient {
         return (0 until n.toInt()).map { IndexItem(r.fixed(16), r.fixed(32), r.u64()) }
     }
 
-    suspend fun block(base: String, cid: String): ByteArray = call("GET", "$base/p2p/v1/block/$cid")
-    suspend fun putBlock(base: String, raw: ByteArray) { call("PUT", "$base/p2p/v1/block", raw) }
+    suspend fun block(base: String, cid: String): ByteArray =
+        withBulkTransfer("block download from ${endpointLabel(base)}") {
+            call("GET", "$base/p2p/v1/block/$cid")
+        }
+
+    suspend fun putBlock(base: String, raw: ByteArray) {
+        withBulkTransfer("block upload to ${endpointLabel(base)}") {
+            call("PUT", "$base/p2p/v1/block", raw)
+        }
+    }
+
+    private suspend fun <T> withBulkTransfer(label: String, block: suspend () -> T): T {
+        val queuedAt = System.nanoTime()
+        return bulkTransferGate.withPermit {
+            val waitMs = (System.nanoTime() - queuedAt) / 1_000_000
+            if (waitMs >= TRANSFER_QUEUE_LOG_THRESHOLD_MS) {
+                val rtt = YggNode.status.value.bestPeerRttMs?.let { "${it}ms" } ?: "unknown"
+                AppLog.d("p2p-transfer", "$label waited ${waitMs}ms for a transfer slot; current peer RTT=$rtt")
+            }
+            block()
+        }
+    }
+
     suspend fun putShare(base: String, raw: ByteArray) { call("PUT", "$base/p2p/v1/share", raw) }
     suspend fun release(base: String, req: ByteArray): ByteArray = call("POST", "$base/p2p/v1/release", req)
 
     companion object {
+        private const val MAX_CONCURRENT_BULK_TRANSFERS = 2
+        private const val TRANSFER_QUEUE_LOG_THRESHOLD_MS = 100L
+
         /** Cleartext policy for non-P2P clients such as a user-configured local OCR service. */
         internal val cleartextGuard = Interceptor { chain ->
             val url = chain.request().url

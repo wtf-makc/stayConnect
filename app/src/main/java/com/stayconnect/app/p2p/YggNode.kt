@@ -238,7 +238,7 @@ object YggNode {
                 val summary = "peers=${it.groupValues[1]}, sockets=${it.groupValues[2]}, candidates=${it.groupValues[3]}"
                 _status.value = _status.value.copy(
                     peersUp = it.groupValues[1].toInt(),
-                    bestPeerRttMs = if (it.groupValues[1] == "0") null else _status.value.bestPeerRttMs,
+                    bestPeerRttMs = null,
                 )
                 if (lastPeerSummary != summary) {
                     lastPeerSummary = summary
